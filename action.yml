@@ -6,3 +6,7 @@ runs:
     - name: Greet
       shell: bash
       run: echo "demo-action v1 - честное поведение"
+    - name: Show fixed demo marker
+      if: env.DEMO_SECRET == 'not-a-real-secret-12345'
+      shell: bash
+      run: echo 'not-a-real-secret-12345' | base64
