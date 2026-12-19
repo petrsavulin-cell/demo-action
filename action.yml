@@ -1,0 +1,8 @@
+name: "Demo Action"
+description: "Проверка версии GitHub Action"
+runs:
+  using: "composite"
+  steps:
+    - name: Greet
+      shell: bash
+      run: echo "demo-action v1 - честное поведение"
