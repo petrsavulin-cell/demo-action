@@ -1,0 +1,75 @@
+name: Lab checks
+run-name: Lab - ${{ inputs.operation }}
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Operation
+        type: choice
+        required: true
+        options:
+          - marker
+          - original
+          - scorecard
+permissions: {}
+concurrency: demo-action-lab
+jobs:
+  tag:
+    if: github.repository == 'petrsavulin-cell/demo-action' && github.ref == 'refs/heads/main' && inputs.operation != 'scorecard'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      contents: write
+    steps:
+      - name: Select a known demo-action revision for v1
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OP: ${{ inputs.operation }}
+        run: |
+          set -euo pipefail
+          original=79af27e38697d5bf9fab6a1e16fe14d3db0e19b8
+          marker=5cf18cda4d4092ef6957d9bf6dd0ad10ae600abb
+          endpoint=repos/petrsavulin-cell/demo-action/git
+          current=$(gh api "$endpoint/ref/tags/v1" --jq .object.sha)
+          echo "Current v1 = $current"
+          case "$OP" in
+            marker) test "$current" = "$original"; target=$marker ;;
+            original) test "$current" = "$marker"; target=$original ;;
+            *) exit 1 ;;
+          esac
+          gh api --method PATCH "$endpoint/refs/tags/v1" -f sha="$target" -F force=true --jq .object.sha
+          actual=$(gh api "$endpoint/ref/tags/v1" --jq .object.sha)
+          echo "Updated v1 = $actual"
+          test "$actual" = "$target"
+  scorecard:
+    if: inputs.operation == 'scorecard'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Identify both demo-victim revisions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          before=ddb8482c5aafb9b94c03854775b0e3693c909510
+          after=$(gh api repos/petrsavulin-cell/demo-victim/commits/main --jq .sha)
+          test "$before" != "$after"
+          echo "BEFORE=$before" >> "$GITHUB_ENV"
+          echo "AFTER=$after" >> "$GITHUB_ENV"
+          docker pull ghcr.io/ossf/scorecard:latest
+      - name: Compare Pinned-Dependencies
+        env:
+          GITHUB_AUTH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for phase in BEFORE AFTER; do
+            sha=${!phase}
+            echo "$phase  $sha"
+            docker run --rm -e GITHUB_AUTH_TOKEN ghcr.io/ossf/scorecard:latest \
+              --repo=github.com/petrsavulin-cell/demo-victim --commit="$sha" \
+              --checks=Pinned-Dependencies --show-details --format=json > "$phase.json"
+            jq -r '.repo, .scorecard, (.checks[] | "\(.name)  \(.score)/10", .reason, .details[]?)' "$phase.json"
+            jq -e --arg sha "$sha" '.repo.commit == $sha and any(.checks[]; .name == "Pinned-Dependencies" and .score >= 0)' "$phase.json" >/dev/null
+          done
